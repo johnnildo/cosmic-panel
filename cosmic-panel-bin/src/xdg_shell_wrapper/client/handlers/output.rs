@@ -16,6 +16,16 @@ use crate::xdg_shell_wrapper::server_state::ServerState;
 use crate::xdg_shell_wrapper::shared_state::GlobalState;
 use crate::xdg_shell_wrapper::space::WrapperSpace;
 
+// Diagnostics for output globals advertised to applets: how many were created and
+// removed over the panel's life. At warn so they reach the journal (the default filter).
+static GLOBALS_CREATED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static GLOBALS_REMOVED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+fn globals() -> (usize, usize) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (GLOBALS_CREATED.load(Relaxed), GLOBALS_REMOVED.load(Relaxed))
+}
+
 impl OutputHandler for GlobalState {
     fn output_state(&mut self) -> &mut OutputState {
         &mut self.client_state.output_state
@@ -57,6 +67,14 @@ impl OutputHandler for GlobalState {
             let s_output = c_output_as_s_output(display_handle, &info);
 
             self.client_state.outputs.push((output.clone(), s_output.0.clone(), s_output.1));
+            let (created, removed) = globals();
+            warn!(
+                name = ?info.name,
+                tracked = self.client_state.outputs.len(),
+                created,
+                removed,
+                "rdp-debug: output added; advertised to applets"
+            );
             if let Err(err) = space.new_output(
                 compositor_state,
                 fractional_scaling_manager.as_ref(),
@@ -112,6 +130,13 @@ impl OutputHandler for GlobalState {
                 error!("{}", err);
             } else if matches!(res, Ok(false)) {
                 let s_output = c_output_as_s_output(display_handle, &info);
+                let (created, removed) = globals();
+                warn!(
+                    name = ?info.name,
+                    created,
+                    removed,
+                    "rdp-debug: output updated into a new panel; a second global was created for it"
+                );
 
                 if let Err(err) = space.new_output(
                     compositor_state,
@@ -139,7 +164,10 @@ impl OutputHandler for GlobalState {
         info!("output destroyed {:?}", &output);
         let info = match self.output_state().info(&output) {
             Some(info) if info.name.is_some() => info,
-            _ => return,
+            _ => {
+                warn!(?output, "rdp-debug: output destroyed, but its info is gone; nothing removed");
+                return;
+            }
         };
         let GlobalState { space, .. } = self;
 
@@ -156,9 +184,19 @@ impl OutputHandler for GlobalState {
             && let Some(saved_output) = self.client_state.outputs.iter().position(|o| o.0 == output)
         {
             let (c, s, _) = self.client_state.outputs.remove(saved_output);
+            let (created, removed) = globals();
+            warn!(
+                name = ?info.name,
+                tracked = self.client_state.outputs.len(),
+                created,
+                removed,
+                "rdp-debug: output destroyed; its global is still advertised to applets"
+            );
             if let Err(err) = space.output_leave(c, s) {
                 warn!("{}", err);
             }
+        } else {
+            warn!(name = ?info.name, "rdp-debug: output destroyed, but not one the panel tracked");
         }
     }
 }
@@ -198,5 +236,6 @@ pub fn c_output_as_s_output(dh: &DisplayHandle, info: &OutputInfo) -> (Output, G
         s_output.add_mode(s_mode);
     }
     let s_output_global = s_output.create_global::<GlobalState>(dh);
+    GLOBALS_CREATED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     (s_output, s_output_global)
 }

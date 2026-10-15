@@ -21,6 +21,9 @@ use crate::xdg_shell_wrapper::space::WrapperSpace;
 static GLOBALS_CREATED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static GLOBALS_REMOVED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
+/// Output globals disabled when their display went away, to remove at the next removal.
+static RETIRED_GLOBALS: std::sync::Mutex<Vec<GlobalId>> = std::sync::Mutex::new(Vec::new());
+
 fn globals() -> (usize, usize) {
     use std::sync::atomic::Ordering::Relaxed;
     (GLOBALS_CREATED.load(Relaxed), GLOBALS_REMOVED.load(Relaxed))
@@ -183,14 +186,28 @@ impl OutputHandler for GlobalState {
         if configured_outputs.iter().any(|configured| Some(configured) == info.name.as_ref())
             && let Some(saved_output) = self.client_state.outputs.iter().position(|o| o.0 == output)
         {
-            let (c, s, _) = self.client_state.outputs.remove(saved_output);
+            let (c, s, global) = self.client_state.outputs.remove(saved_output);
+
+            // Withdraw the output from the applets, or every applet started after this
+            // keeps a wl_output for a display that is gone, and its popups never map.
+            // Disabled now, freed at the next removal: a client may still be binding it.
+            let dh = &self.server_state.display_handle;
+            let mut retired = RETIRED_GLOBALS.lock().unwrap();
+            for old in retired.drain(..) {
+                dh.remove_global::<GlobalState>(old);
+            }
+            dh.disable_global::<GlobalState>(global.clone());
+            retired.push(global);
+            drop(retired);
+            GLOBALS_REMOVED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+
             let (created, removed) = globals();
             warn!(
                 name = ?info.name,
                 tracked = self.client_state.outputs.len(),
                 created,
                 removed,
-                "rdp-debug: output destroyed; its global is still advertised to applets"
+                "rdp-debug: output destroyed; its global withdrawn from applets"
             );
             if let Err(err) = space.output_leave(c, s) {
                 warn!("{}", err);

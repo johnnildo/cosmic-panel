@@ -8,7 +8,7 @@ use smithay::output::{Mode as s_Mode, Output, PhysicalProperties, Scale, Subpixe
 use smithay::reexports::wayland_server::DisplayHandle;
 use smithay::reexports::wayland_server::backend::GlobalId;
 use smithay::utils::Transform;
-use tracing::{error, info, warn};
+use tracing::{debug, error, info, warn};
 use xdg_shell_wrapper_config::WrapperConfig;
 
 use crate::xdg_shell_wrapper::client_state::ClientState;
@@ -71,12 +71,12 @@ impl OutputHandler for GlobalState {
 
             self.client_state.outputs.push((output.clone(), s_output.0.clone(), s_output.1));
             let (created, removed) = globals();
-            warn!(
+            debug!(
                 name = ?info.name,
                 tracked = self.client_state.outputs.len(),
                 created,
                 removed,
-                "rdp-debug: output added; advertised to applets"
+                "output added; advertised to applets"
             );
             if let Err(err) = space.new_output(
                 compositor_state,
@@ -134,11 +134,11 @@ impl OutputHandler for GlobalState {
             } else if matches!(res, Ok(false)) {
                 let s_output = c_output_as_s_output(display_handle, &info);
                 let (created, removed) = globals();
-                warn!(
+                debug!(
                     name = ?info.name,
                     created,
                     removed,
-                    "rdp-debug: output updated into a new panel; a second global was created for it"
+                    "output updated into a new panel; a second global was created for it"
                 );
 
                 if let Err(err) = space.new_output(
@@ -168,7 +168,7 @@ impl OutputHandler for GlobalState {
         let info = match self.output_state().info(&output) {
             Some(info) if info.name.is_some() => info,
             _ => {
-                warn!(?output, "rdp-debug: output destroyed, but its info is gone; nothing removed");
+                debug!(?output, "output destroyed, but its info is gone; nothing removed");
                 return;
             }
         };
@@ -202,18 +202,18 @@ impl OutputHandler for GlobalState {
             GLOBALS_REMOVED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
 
             let (created, removed) = globals();
-            warn!(
+            debug!(
                 name = ?info.name,
                 tracked = self.client_state.outputs.len(),
                 created,
                 removed,
-                "rdp-debug: output destroyed; its global withdrawn from applets"
+                "output destroyed; its global withdrawn from applets"
             );
             if let Err(err) = space.output_leave(c, s) {
                 warn!("{}", err);
             }
         } else {
-            warn!(name = ?info.name, "rdp-debug: output destroyed, but not one the panel tracked");
+            debug!(name = ?info.name, "output destroyed, but not one the panel tracked");
         }
     }
 }

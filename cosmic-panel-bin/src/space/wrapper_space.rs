@@ -1481,6 +1481,12 @@ impl WrapperSpace for PanelSpace {
         s_output: Output,
         info: OutputInfo,
     ) -> anyhow::Result<bool> {
+        // The spaces place their elements against the output's geometry, which a resize
+        // or rescale changes; mapped only once, they kept centring on the old size.
+        self.space.map_output(&s_output, info.location);
+        self.overflow_center.map_output(&s_output, info.location);
+        self.overflow_left.map_output(&s_output, info.location);
+        self.overflow_right.map_output(&s_output, info.location);
         let old = self.output.replace((c_output, s_output, info.clone()));
 
         if old.is_some_and(|old| old.2.logical_size != info.logical_size) {

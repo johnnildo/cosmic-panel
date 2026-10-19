@@ -128,6 +128,7 @@ impl OutputHandler for GlobalState {
         if configured_outputs.iter().any(|configured| Some(configured) == info.name.as_ref())
             && let Some(saved_output) = self.client_state.outputs.iter_mut().find(|o| o.0 == output)
         {
+            sync_s_output(&saved_output.1, &info);
             let res = space.update_output(output.clone(), saved_output.1.clone(), info.clone());
             if let Err(err) = res {
                 error!("{}", err);
@@ -255,4 +256,26 @@ pub fn c_output_as_s_output(dh: &DisplayHandle, info: &OutputInfo) -> (Output, G
     let s_output_global = s_output.create_global::<GlobalState>(dh);
     GLOBALS_CREATED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     (s_output, s_output_global)
+}
+
+/// Brings the output the applets see up to date after the display changes mode, scale
+/// or position. It was only set when the display appeared, so a display resized in
+/// place - a remote session moving from a 1920x1200 client to a 4K one at 150% - kept
+/// the dock laid out for the old size, off centre and half off the screen.
+fn sync_s_output(s_output: &Output, info: &OutputInfo) {
+    for c_Mode { dimensions, refresh_rate, current, preferred } in &info.modes {
+        let s_mode = s_Mode { size: (*dimensions).into(), refresh: *refresh_rate };
+        s_output.add_mode(s_mode);
+        if *preferred {
+            s_output.set_preferred(s_mode);
+        }
+        if *current {
+            s_output.change_current_state(
+                Some(s_mode),
+                Some(Transform::Normal),
+                Some(Scale::Integer(info.scale_factor)),
+                Some(info.location.into()),
+            )
+        }
+    }
 }

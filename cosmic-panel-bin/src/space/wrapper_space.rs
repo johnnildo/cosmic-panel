@@ -474,21 +474,25 @@ impl WrapperSpace for PanelSpace {
                         && let Ok(entry) = DesktopEntry::from_str(&path, &bytes, Some(&locales))
                         && let Some(exec) = entry.exec()
                     {
+                        let flatpak = flatpak_applet_keys(&path, &bytes);
+                        let key = |name: &str| {
+                            entry
+                                .desktop_entry(name)
+                                .map(str::to_owned)
+                                .or_else(|| flatpak.get(name).cloned())
+                        };
                         panel_client.path = Some(path.clone());
                         panel_client.exec = Some(exec.to_string());
                         panel_client.requests_wayland_display =
                             Some(entry.desktop_entry("X-HostWaylandDisplay").is_some());
-                        panel_client.shrink_min_size = entry
-                            .desktop_entry("X-OverflowMinSize")
-                            .or_else(|| entry.desktop_entry("X-CosmicOverflowMinSize"))
+                        panel_client.shrink_min_size = key("X-OverflowMinSize")
+                            .or_else(|| key("X-CosmicOverflowMinSize"))
                             .and_then(|x| x.parse::<u32>().ok())
                             .map(ClientShrinkSize::AppletUnit);
-                        panel_client.shrink_priority = entry
-                            .desktop_entry("X-OverflowPriority")
-                            .or_else(|| entry.desktop_entry("X-CosmicOverflowPriority"))
+                        panel_client.shrink_priority = key("X-OverflowPriority")
+                            .or_else(|| key("X-CosmicOverflowPriority"))
                             .and_then(|x| x.parse::<u32>().ok());
-                        panel_client.padding_shrinkable = entry
-                            .desktop_entry("X-CosmicShrinkable")
+                        panel_client.padding_shrinkable = key("X-CosmicShrinkable")
                             .map(|x| x == "true")
                             .unwrap_or_default();
 
@@ -506,8 +510,7 @@ impl WrapperSpace for PanelSpace {
                             None
                         };
 
-                        panel_client.auto_popup_hover_press = entry
-                            .desktop_entry("X-CosmicHoverPopup")
+                        panel_client.auto_popup_hover_press = key("X-CosmicHoverPopup")
                             .map(|v| v.parse::<AppletAutoClickAnchor>().unwrap_or_default());
 
                         panel_client.is_notification_applet =
@@ -1857,4 +1860,78 @@ impl WrapperSpace for PanelSpace {
     ) {
         // TODO handle the preferred transform
     }
+}
+
+/// COSMIC's applet keys, read from a Flatpak applet's own desktop file when the exported
+/// copy lacks them. Flatpak 1.18 (CVE-2026-97027) exports only allowlisted keys, and none
+/// of these are on its list. Deliberately not here: anything about the sandbox, such as
+/// `X-HostWaylandDisplay`, which stays as Flatpak exported it.
+const FLATPAK_APPLET_KEYS: &[&str] = &[
+    "X-CosmicApplet",
+    "X-CosmicHoverPopup",
+    "X-CosmicShrinkable",
+    "X-OverflowPriority",
+    "X-CosmicOverflowPriority",
+    "X-OverflowMinSize",
+    "X-CosmicOverflowMinSize",
+];
+
+fn flatpak_applet_keys(
+    exported: &std::path::Path,
+    content: &str,
+) -> std::collections::HashMap<String, String> {
+    flatpak_original(exported, content)
+        .map(|original| {
+            FLATPAK_APPLET_KEYS
+                .iter()
+                .filter_map(|key| Some((key.to_string(), desktop_value(&original, key)?)))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The app's own desktop file, for one Flatpak exported as
+/// `<installation>/exports/share/applications/<file>`.
+fn flatpak_original(exported: &std::path::Path, content: &str) -> Option<String> {
+    let id = desktop_value(content, "X-Flatpak")?;
+    if id.is_empty()
+        || !id
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+    {
+        return None;
+    }
+    let applications = exported.parent()?;
+    let share = applications.parent()?;
+    let exports = share.parent()?;
+    if applications.file_name()? != "applications"
+        || share.file_name()? != "share"
+        || exports.file_name()? != "exports"
+    {
+        return None;
+    }
+    let original = exports
+        .parent()?
+        .join("app")
+        .join(&id)
+        .join("current/active/files/share/applications")
+        .join(exported.file_name()?);
+    std::fs::read_to_string(original).ok()
+}
+
+/// `key` in the `[Desktop Entry]` group.
+fn desktop_value(text: &str, key: &str) -> Option<String> {
+    let mut in_entry = false;
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            in_entry = line == "[Desktop Entry]";
+        } else if in_entry {
+            if let Some((name, value)) = line.split_once('=') {
+                if name.trim() == key {
+                    return Some(value.trim().to_owned());
+                }
+            }
+        }
+    }
+    None
 }

@@ -262,6 +262,10 @@ pub fn c_output_as_s_output(dh: &DisplayHandle, info: &OutputInfo) -> (Output, G
 /// or position. It was only set when the display appeared, so a display resized in
 /// place - a remote session moving from a 1920x1200 client to a 4K one at 150% - kept
 /// the dock laid out for the old size, off centre and half off the screen.
+///
+/// The scale is left alone: the panel sets it from the fractional scale its surfaces
+/// are given. Setting the integer wl_output scale here (2 for 150%) left the background
+/// drawn for a scale nothing renders at, and the panel turned transparent.
 fn sync_s_output(s_output: &Output, info: &OutputInfo) {
     for c_Mode { dimensions, refresh_rate, current, preferred } in &info.modes {
         let s_mode = s_Mode { size: (*dimensions).into(), refresh: *refresh_rate };
@@ -273,7 +277,7 @@ fn sync_s_output(s_output: &Output, info: &OutputInfo) {
             s_output.change_current_state(
                 Some(s_mode),
                 Some(Transform::Normal),
-                Some(Scale::Integer(info.scale_factor)),
+                None,
                 Some(info.location.into()),
             )
         }

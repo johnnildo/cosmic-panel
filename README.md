@@ -1,5 +1,10 @@
 # Cosmic Panel (WIP)
 
+> **Unofficial fork.** This branch carries my personal changes on top of COSMIC 1.12.0 (epoch-1.12.0): fixes for displays that appear, disappear or change size (remote sessions), and for Flatpak applets.
+> It is not affiliated with or endorsed by System76; the real project is https://github.com/pop-os/cosmic-panel.
+> Same licence as upstream (GPL-3.0, see the licence file); the commits on this branch show what changed and when.
+> Built with heavy help from an AI coding assistant (Claude), under my direction and review.
+
 ### Building and Installing .deb
 
 `dpkg-buildpackage -b -d`  
